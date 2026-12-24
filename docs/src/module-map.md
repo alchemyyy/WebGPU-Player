@@ -187,6 +187,10 @@ All worker code unless marked.
 - `HEVCStaticHDRMetadata.ts`, `AV1StaticHDRMetadata.ts`: the MDCV and CLL of an HEVC access unit's SEI and of an AV1 temporal unit's metadata OBUs, and the AV1 PQ sequence header check that gates its scan.
 - `StaticHDRMetadata.ts` [main and worker]: the MDCV and CLL luminance schema, the codec-neutral startup scan, the scan-result validators shared across the worker boundary, and the static tone mapping source peak.
 
+### demux/h264/
+
+- `H264KeyPacketPPSTrack.ts`: a track whose key packets carry a trailer after each PPS, so Chromium on macOS sends VideoToolbox the PPS that follows a key packet.
+
 ### demux/hevc/
 
 - `HEVCDecoderConfiguration.ts`: reads an `hvcC` record: its profile, chroma format, bit depth, NAL length size, and its base layer's parameter sets.
