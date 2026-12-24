@@ -15,8 +15,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { H264_RAW_FORMAT_PROBE_DEFINITIONS } from 'webgpu-player/capability/H264RawFormatCapabilities';
+import { splitLengthPrefixedNALUnits } from 'webgpu-player/demux/NALUnitFraming';
 
 import {
+    FakeEncodedVideoChunk,
     FakeVideoDecoder,
     FakeVideoFrame,
     RAW_I420P10_ROUTE,
@@ -34,6 +36,13 @@ const HIGH_10 = H264_RAW_FORMAT_PROBE_DEFINITIONS['high420-10'];
 const MICROSECONDS_PER_SECOND = 1_000_000;
 // The vector's SPS lets one frame wait for a later one: x264's single B-frame
 const REORDER_DEPTH = 1;
+const CHROME_ON_MAC_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+const CHROME_ON_WINDOWS_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+const FIREFOX_ON_MAC_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:157.0) Gecko/20100101 Firefox/157.0';
+const SAFARI_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+const NAL_UNIT_TYPE_MASK = 0x1F;
+const PPS_NAL_UNIT_TYPE = 8;
+const PPS_TRAILER = [ 0x00, 0x00, 0x03 ];
 
 /**
  * A decoder that outputs in presentation order, as WebCodecs requires: it holds the stream's reorder depth of decoded frames and outputs the earliest
@@ -126,5 +135,32 @@ describe('CustomDecode.worker H.264 raw-format route', () => {
         const frameResponses = getFrameResponses(responses);
         expect(frameResponses.map(response => response.outputMode)).toEqual([ 'raw-planes', 'raw-planes', 'raw-planes' ]);
         expect(frameResponses.map(response => response.mediaTimeMicroseconds)).toEqual([ 0, MICROSECONDS_PER_SECOND, 2 * MICROSECONDS_PER_SECOND ]);
+    });
+
+    it.each([
+        [ 'Chrome on macOS', CHROME_ON_MAC_USER_AGENT, true ],
+        [ 'Chrome on Windows', CHROME_ON_WINDOWS_USER_AGENT, false ],
+        [ 'Firefox on macOS', FIREFOX_ON_MAC_USER_AGENT, false ],
+        [ 'Safari', SAFARI_USER_AGENT, false ]
+    ])('appends a trailer to the key packet\'s PPS on Chromium for macOS alone: %s', async (_browser, userAgent, rewritten) => {
+        const chunkData: Uint8Array[] = [];
+        vi.stubGlobal('navigator', { userAgent });
+        const workerScope = await startDecodeWorker(new Map([ [ MP4_FILE_NAME, await muxHigh10Vector(new Mp4OutputFormat()) ] ]));
+        vi.stubGlobal('VideoDecoder', PresentationOrderVideoDecoder);
+        vi.stubGlobal('VideoFrame', FakeVideoFrame);
+        vi.stubGlobal('EncodedVideoChunk', class extends FakeEncodedVideoChunk {
+            public constructor(init: EncodedVideoChunkInit) {
+                super(init);
+                chunkData.push(init.data as Uint8Array);
+            }
+        });
+
+        await decodeToEnd(workerScope, createWorkerStartRequest(MP4_FILE_NAME, RAW_I420P10_ROUTE));
+
+        const pps = splitLengthPrefixedNALUnits(chunkData[0], 4, 'key packet')
+            .find(nalUnit => (nalUnit[0] & NAL_UNIT_TYPE_MASK) === PPS_NAL_UNIT_TYPE);
+        expect(pps).toBeDefined();
+        const trailer = [ ...pps ?? [] ].slice(-PPS_TRAILER.length);
+        expect(trailer.every((byte, index) => byte === PPS_TRAILER[index])).toBe(rewritten);
     });
 });
