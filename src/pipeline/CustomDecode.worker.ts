@@ -22,6 +22,7 @@ import {
 
 import { microsecondsToSeconds, secondsToMicroseconds, type Microseconds } from '../MediaTime';
 import { hasIncompleteAVIIndex } from '../demux/AVIIndexCoverage';
+import { createH264KeyPacketPPSTrack } from '../demux/h264/H264KeyPacketPPSTrack';
 import { iterateAudioSamples, iterateTrackPackets, iterateVideoSamples } from '../demux/TrackIteration';
 import { readPlaybackTimelineOriginMicroseconds } from '../demux/PlaybackTimelineOrigin';
 import { findUnsupportedTrackFeature } from '../demux/UnsupportedTrackFeatures';
@@ -1368,6 +1369,13 @@ async function requireDemuxableVideoTrack(input: Input, videoTrack: InputVideoTr
     }
 }
 
+/** Returns the track the browser's decoder reads: an H.264 track with its key packets' PPSs rewritten on Chromium for macOS, else the track itself. */
+function getBrowserDecodableTrack(codec: VideoCodec, videoTrack: InputVideoTrack, decoderConfig: VideoDecoderConfig): InputVideoTrack {
+    return codec === 'avc' && isChromiumOnMac() ?
+        createH264KeyPacketPPSTrack(videoTrack, decoderConfig.description) :
+        videoTrack;
+}
+
 async function prepareVideoTrack(
     input: Input,
     run: DecodeRun,
@@ -1474,7 +1482,7 @@ async function prepareVideoTrack(
         geometry: { codedHeight, codedWidth, displayHeight, displayWidth },
         ...(staticHDRMetadataScan ? { staticHDRMetadataScan } : {}),
         videoHardwareAcceleration: getCustomDecodeRequestHardwareAcceleration(request, codec),
-        videoTrack
+        videoTrack: getBrowserDecodableTrack(codec, videoTrack, decoderConfig)
     };
 }
 
@@ -2406,8 +2414,15 @@ function copyAudioSampleWindow(run: DecodeRun, sample: AudioSample, startTimeMic
 // Gecko's AppleVTDecoder holds back no frames for reordering under the low-latency option (GetMaxRefFrames returns 0 for H.264
 // and HEVC with CreateDecoderParams::Option::LowLatency), and VideoToolbox outputs in decode order, so B-frames present out of order on macOS.
 const GECKO_USER_AGENT = /\bFirefox\//u;
+// Every Chromium browser states Chrome, and neither Firefox nor Safari does
+const CHROMIUM_USER_AGENT = /\bChrome\//u;
 // macOS states "Macintosh; Intel Mac OS X", on Apple Silicon as well
 const MAC_USER_AGENT = /\bMacintosh\b/u;
+
+function isChromiumOnMac(): boolean {
+    const userAgent = globalThis.navigator.userAgent;
+    return CHROMIUM_USER_AGENT.test(userAgent) && MAC_USER_AGENT.test(userAgent);
+}
 
 /** Returns whether a native video decoder may be asked to optimize for latency: not on Gecko for macOS for codecs that reorder frames. */
 function optimizesNativeVideoDecodeForLatency(codec: PreparedVideoTrack['codec']): boolean {

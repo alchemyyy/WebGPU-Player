@@ -445,6 +445,15 @@ Unless an entry names another environment, these were settled on stock Chrome on
   With transfer 13, `iec61966-2-1`, the readback is within 2.1/255; primaries, matrix, and range are unchanged, so the route keys keep their names.
   Chrome on macOS converts by the color the stream declares, not the `VideoFrame`'s, so the external Dolby Vision route rewrites each base-layer SPS in place: any color description to the neutral one, and a full range flag to limited, with or without a color description.
   The RPU describes the picture, and a Profile 5 SPS often declares unspecified color at full range.
+- H.264 key packets carry a trailer after each PPS on Chromium for macOS (12-25).
+  A Blu-ray encode that rewrites PPS 0 on almost every picture, changing only `num_ref_idx_l0_default_active_minus1`, failed as `decode-failed` after 110 frames in Chrome 159 on an M3.
+  VideoToolbox logged `refList0 size <= num_ref_idx_l0_active_minus1` for the P picture after an IDR picture: the IDR's PPS and the P picture's both allowed one reference, but the last PPS before the IDR allowed four.
+  Chrome's software decoder and FFmpeg's VideoToolbox hwaccel decode the same packets.
+  Repeating the PPS unchanged does not help, while making the bytes of either the IDR's PPS or the next one differ does, so Chromium appears to skip a PPS it already took from the key packet, which VideoToolbox never applied; this is inferred from those runs, not read from Chromium's source.
+  The trailer is `00 00 03`, a `cabac_zero_word`, because Annex B framing would drop a lone zero byte.
+  With it all 289 frames decode in hardware, from avcC and Annex B alike, and their sampled luma matches the software decoder's; four other samples, three of them without a changing PPS, decode as before.
+  Preferring software would need the change found before the decoder is configured, and it can come at any key packet.
+  A stream whose key packet changes the PPS while the next packet carries none is not covered.
 - Startup is bounded by progress, not by a fixed timer (10-07).
   A 72 Mbps 4K TrueHD source under six concurrent players produced no audio within a fixed 20 s bound and fell back to a server transcode that also stalled; the stage that stalled was not recorded.
   The controller fails after 20 s without progress, or at 60 s regardless, and the fallback message names the counters it reached.
